@@ -1,0 +1,47 @@
+{
+  "enabled": {
+    "type": "bool",
+    "description": "启用主模型音视频输入",
+    "default": true
+  },
+  "groups": {
+    "type": "string",
+    "description": "仅启用这些群（逗号分隔，留空允许全部会话）",
+    "default": ""
+  },
+  "qq_input": {
+    "type": "bool",
+    "description": "载入 QQ 视频、引用和合并转发中的媒体",
+    "default": true
+  },
+  "history": {
+    "type": "bool",
+    "description": "允许在当前会话按编号重看",
+    "default": true
+  },
+  "save_notes": {
+    "type": "bool",
+    "description": "非流式回答时在同一请求中尝试记录简短摘要",
+    "default": true
+  },
+  "default_fps": {
+    "type": "float",
+    "description": "转码和重看默认采样帧率（0.5 至 24）",
+    "default": 5
+  },
+  "max_fps": {
+    "type": "float",
+    "description": "重看最高采样帧率（不低于默认帧率）",
+    "default": 24
+  },
+  "input_mb": {
+    "type": "int",
+    "description": "单次模型输入上限（MiB，1 至 32）",
+    "default": 16
+  },
+  "cache_mb": {
+    "type": "int",
+    "description": "本地归档总容量（MiB，200 至 16384）",
+    "default": 2048
+  }
+}
