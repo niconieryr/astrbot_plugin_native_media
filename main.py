@@ -13,6 +13,7 @@ from astrbot.core.agent.message import TextPart
 from .archive import Archive, MediaError
 from .attachments import attachment
 from .bridge import Bridge, Turn
+from .notes import OFFER, ToolNotes
 
 NAME = "astrbot_plugin_native_media"
 TURN = NAME + ":turn"
@@ -82,6 +83,7 @@ class NativeMedia(Star):
 
     @filter.on_llm_request(priority=-100)
     async def on_request(self, event: AstrMessageEvent, req: ProviderRequest):
+        event.set_extra(OFFER, None)
         if not self.allowed(event):
             return
         loader = event.get_extra(PENDING)
@@ -97,6 +99,10 @@ class NativeMedia(Star):
                 f"{event.get_self_id()}\0{event.unified_msg_origin}\0{cid or secrets.token_hex(16)}".encode()
             ).hexdigest()
             turn = Turn(scope, cid, provider)
+            turn.notes = ToolNotes(
+                self.archive, scope, self.config.get("save_notes", True)
+            )
+            event.set_extra(OFFER, turn.notes)
             self.bridge.finish(event.get_extra(TURN))
             self.bridge.active[turn.token] = turn
             event.set_extra(TURN, turn.token)
@@ -174,4 +180,5 @@ class NativeMedia(Star):
     @filter.on_agent_done()
     async def done(self, event: AstrMessageEvent, run_context, response):
         self.bridge.finish(event.get_extra(TURN))
+        event.set_extra(OFFER, None)
         event.set_extra(TURN, None)

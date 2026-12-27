@@ -28,6 +28,7 @@ class Clip:
     mime: str
     label: str
     fps: float = 0
+    partial: bool = False
 
 
 async def run(*args, timeout=90):
@@ -159,13 +160,23 @@ class Archive:
                 (scope,),
             ).fetchall()
 
-    def note(self, scope, key, note):
+    def note(self, scope, key, note, *, partial=False):
         with closing(sqlite3.connect(self.db)) as db:
-            db.execute(
-                "UPDATE clips SET note=? WHERE scope=? AND id=?",
-                (note[:350], scope, key),
+            result = db.execute(
+                "UPDATE clips SET note=? WHERE scope=? AND id=? AND (? OR note='')",
+                (("片段：" if partial else "") + note[:350], scope, key, not partial),
             )
             db.commit()
+            if result.rowcount:
+                return "saved"
+            if (
+                partial
+                and db.execute(
+                    "SELECT 1 FROM clips WHERE scope=? AND id=?", (scope, key)
+                ).fetchone()
+            ):
+                return "kept"
+            return "expired"
 
     async def load(
         self, scope, *, source=None, key=None, start=0, end=0, fps=0, limit=None
@@ -232,6 +243,7 @@ class Archive:
                 "audio/mpeg" if audio else "video/mp4",
                 label,
                 0 if audio or initial else fps,
+                partial=not full_clip,
             )
 
     async def encode(self, path, start, seconds, fps, size, audio):

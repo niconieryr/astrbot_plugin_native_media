@@ -26,9 +26,10 @@ from astrbot.core.agent.runners.tool_loop_agent_runner import ToolLoopAgentRunne
 from astrbot.core.agent.tool import FunctionTool, ToolSet
 from astrbot.core.provider.entities import ProviderRequest
 from astrbot.core.provider.sources.gemini_source import ProviderGoogleGenAI
-from astrbot_plugin_native_media.archive import Archive, MediaError
+from astrbot_plugin_native_media.archive import Archive, Clip, MediaError
 from astrbot_plugin_native_media.attachments import qq_url, unpack
 from astrbot_plugin_native_media.main import NativeMedia, StarTools
+from astrbot_plugin_native_media.notes import OFFER, ToolNotes, sections
 
 
 def generate(dest):
@@ -211,6 +212,65 @@ class NativeTests(unittest.IsolatedAsyncioTestCase):
         await self.chat(True)
         self.check_video()
         self.assertNotIn("[[NM_", str(self.seen[-1]))
+
+    async def test_shared_prompt_and_commit_after_cleanup(self):
+        await self.receive()
+        notes = self.e.get_extra(OFFER)
+        notes.claimed = True
+        notes.step = 1
+        await self.chat()
+        self.check_video()
+        self.assertEqual(len(self.seen), 1)
+        prompt = str(self.seen[-1]["contents"][-1])
+        self.assertIn("【媒体1】", prompt)
+        self.assertNotIn("[[NM_", prompt)
+        self.assertEqual(notes.rows[0]["status"], "pending")
+        await self.plugin.done(self.e, None, None)
+        notes.finish("搜索结果。播放。【媒体1】蓝色画面，伴有纯音。【/媒体1】", True)
+        self.assertEqual(notes.rows[0]["status"], "saved")
+        self.assertEqual(
+            self.plugin.archive.recent(notes.scope)[0][1], "蓝色画面，伴有纯音。"
+        )
+        self.assertEqual(len(self.seen), 1)
+
+    async def test_note_slots_and_partial_review(self):
+        archive = self.plugin.archive
+        first = archive.save(self.path, "room")
+        other = self.root / "another.bin"
+        other.write_bytes(b"another sample")
+        second = archive.save(other, "room")
+        a = Clip(first, b"", "video/mp4", "视频 A")
+        b = Clip(second, b"", "audio/mpeg", "音频 B")
+        notes = ToolNotes(archive, "room", True)
+        for clip in (a, a, b):
+            notes.attach(clip, "input")
+        self.assertEqual(len(notes.rows), 2)
+        notes.finish("查询【媒体2】海声【/媒体2】其他【媒体1】帆船【/媒体1】", True)
+        self.assertEqual(dict(archive.recent("room")), {first: "帆船", second: "海声"})
+        self.assertEqual(archive.note("else", first, "错误"), "expired")
+        self.assertEqual(archive.note("room", first, "片段", partial=True), "kept")
+        for enabled, success, text, state in (
+            (False, True, "【媒体1】新【/媒体1】", "off"),
+            (True, False, "【媒体1】新【/媒体1】", "cancelled"),
+            (True, True, "无标记", "missing"),
+            (True, True, "【媒体2】错误编号【/媒体2】", "missing"),
+        ):
+            notes = ToolNotes(archive, "room", enabled)
+            notes.attach(a, "input")
+            notes.finish(text, success)
+            self.assertEqual(notes.rows[0]["status"], state)
+            self.assertEqual(dict(archive.recent("room"))[first], "帆船")
+
+    def test_bad_tags_never_copy_mixed_tool_text(self):
+        for bad in (
+            "【媒体1】甲",
+            "【媒体1】甲【/媒体2】",
+            "【媒体1】 【/媒体1】",
+            "【媒体1】甲【/媒体1】" * 2,
+            "【媒体1】甲【媒体2】乙【/媒体2】【/媒体1】",
+            "【媒体1】〔已隐藏〕【/媒体1】",
+        ):
+            self.assertEqual(sections(bad), {})
 
     async def test_tool_loop(self):
         self.req.prompt = "tool"

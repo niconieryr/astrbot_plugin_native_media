@@ -14,6 +14,7 @@ from astrbot.api import logger
 from google.genai import types
 
 from .archive import Clip, MediaError
+from .notes import ToolNotes
 
 _QUERY = ContextVar("native_media_query", default=None)
 TOKEN = re.compile(r"\[nm:([0-9a-f]{32})\]")
@@ -28,6 +29,7 @@ class Turn:
     token: str = field(default_factory=lambda: secrets.token_hex(16))
     clips: dict[str, Clip] = field(default_factory=dict)
     created: float = field(default_factory=time.monotonic)
+    notes: ToolNotes | None = None
 
     def stage(self, clip):
         if len(self.clips) >= 4:
@@ -166,17 +168,19 @@ class Bridge:
                 else:
                     part.text = text
                 if not hit:
-                    hit = turn, clip
+                    hit = turn, clip, response.name if response else "input"
                 break
         if not hit:
             return
-        turn, clip = hit
+        turn, clip, source = hit
         media = types.Part.from_bytes(data=clip.data, mime_type=clip.mime)
         if clip.fps:
             media.video_metadata = types.VideoMetadata(fps=clip.fps)
         parts.append(media)
         instruction = RULE
-        if not state.get("stream") and self.archive.config.get("save_notes", True):
+        if turn.notes and turn.notes.claimed:
+            instruction += turn.notes.attach(clip, source)
+        elif not state.get("stream") and self.archive.config.get("save_notes", True):
             suffix = "[[NM_" + secrets.token_hex(6) + "]]"
             state.update(suffix=suffix, scope=turn.scope, key=clip.key)
             instruction += (

@@ -21,7 +21,8 @@
   },
   "save_notes": {
     "type": "bool",
-    "description": "非流式回答时在同一请求中尝试记录简短摘要",
+    "description": "记录音视频摘要",
+    "hint": "酒馆结构化模式复用工具摘要，其余模式在非流式回复中提取。均不单独请求模型。",
     "default": true
   },
   "default_fps": {
