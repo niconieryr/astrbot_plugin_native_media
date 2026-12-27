@@ -60,6 +60,41 @@ class PlaybackTests(unittest.TestCase):
         self.assertEqual(items[0].parts[0].text, "[nm:other]")
         self.assertFalse(view.current)
 
+    def test_grid_is_only_on_wire_even_with_parallel_and_nested_images(self):
+        view = self.view
+
+        def pic(value):
+            return types.Part.from_bytes(data=value, mime_type="image/png")
+
+        grid = types.FunctionResponsePart.from_bytes(
+            data=b"grid", mime_type="image/png"
+        )
+        part = types.Part(
+            function_response=types.FunctionResponse(
+                name="image_search", response={}, parts=[grid]
+            )
+        )
+        for _ in range(2):
+            view.reset(["input", "search_grid", "search_view", "search_sent"])
+            view.total = 4
+            items = [
+                types.UserContent(
+                    parts=[pic(b"user"), part, pic(b"view"), pic(b"sent")]
+                )
+            ]
+            view.project(items, None)
+            self.assertEqual(
+                [p.data for p in image_blobs(items)],
+                [b"user", b"grid", b"view", b"sent"],
+            )
+            self.assertIn("跳过搜图候选", items[-1].parts[-1].text)
+        self.assertEqual([r["image"] for r in view.current], [1, 2, 3])
+        self.assertEqual(
+            [self.archive.image("room", r["id"]).data for r in view.current],
+            [b"user", b"view", b"sent"],
+        )
+        self.assertEqual(len(list(self.archive.root.glob("*.bin"))), 3)
+
     def test_audio_segments_replay_exact_bytes_then_only_their_notes(self):
         source = self.archive.root / "source"
         source.write_bytes(b"full audio")
