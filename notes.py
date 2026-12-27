@@ -29,7 +29,7 @@ def sections(text):
                 note
                 and len(note) <= 350
                 and not re.search(
-                    r"【/?媒体|\[nm:|\[\[NM_|〔已隐藏〕|media_[a-f0-9]{24}", note
+                    r"【/?(?:媒体|图像)|\[nm:|\[\[NM_|〔已隐藏〕|(?:media|image)_[a-f0-9]{24}", note
                 )
             ):
                 result[slot] = note
@@ -45,6 +45,7 @@ class ToolNotes:
     claimed: bool = False
     step: int = 0
     rows: list = field(default_factory=list)
+    playback: object | None = None
 
     def attach(self, clip, source):
         # Number only clips actually attached to this Gemini request, not all

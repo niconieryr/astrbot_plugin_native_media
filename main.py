@@ -14,6 +14,7 @@ from .archive import Archive, MediaError
 from .attachments import attachment
 from .bridge import Bridge, Turn
 from .notes import OFFER, ToolNotes
+from .playback import Playback
 
 NAME = "astrbot_plugin_native_media"
 TURN = NAME + ":turn"
@@ -102,6 +103,9 @@ class NativeMedia(Star):
             turn.notes = ToolNotes(
                 self.archive, scope, self.config.get("save_notes", True)
             )
+            if cid and self.config.get("history", True):
+                turn.notes.playback = Playback(self.archive, scope, provider, cid)
+                turn.notes.playback.media_rows = turn.notes.rows
             event.set_extra(OFFER, turn.notes)
             self.bridge.finish(event.get_extra(TURN))
             self.bridge.active[turn.token] = turn
@@ -151,10 +155,10 @@ class NativeMedia(Star):
         end_seconds: float = 0,
         fps: float = 0,
     ):
-        """重看本会话已归档的音视频片段，直接加载到当前对话，不发送给用户。仅用于相关追问。
+        """仅在需要核实细节时重看本会话已归档的图片或音视频片段。直接加载到当前对话，不发送给用户。
 
         Args:
-            media_id(string): 会话给出的 media_ 编号
+            media_id(string): 当前会话中的 media_ 或 image_ 编号。图片无需时间参数。
             start_seconds(number): 开始秒数，默认从头
             end_seconds(number): 结束秒数，默认最多 180 秒，单次上限 360 秒
             fps(number): 视频采样帧率，细节可提高到 24，最多 1800 帧，0 使用默认值
@@ -163,6 +167,13 @@ class NativeMedia(Star):
         if not turn or not self.allowed(event) or not self.config.get("history", True):
             return "当前会话未启用媒体重看。"
         try:
+            if not isinstance(media_id, str):
+                return "请使用当前会话给出的媒体编号。"
+            if media_id.startswith("image_"):
+                clip = await asyncio.to_thread(self.archive.image, turn.scope, media_id)
+                return turn.stage(clip)
+            if not media_id.startswith("media_"):
+                return "请使用当前会话给出的媒体编号。"
             clip = await self.archive.load(
                 turn.scope,
                 key=media_id,

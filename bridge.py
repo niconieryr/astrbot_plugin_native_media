@@ -15,6 +15,7 @@ from google.genai import types
 
 from .archive import Clip, MediaError
 from .notes import ToolNotes
+from .playback import CURRENT
 
 _QUERY = ContextVar("native_media_query", default=None)
 TOKEN = re.compile(r"\[nm:([0-9a-f]{32})\]")
@@ -55,6 +56,9 @@ class Bridge:
         turn = self.active.pop(token, None)
         if turn:
             turn.clips.clear()
+            if turn.notes and turn.notes.playback:
+                turn.notes.playback.receipts.clear()
+                turn.notes.playback.cache.clear()
 
     def bind(self, provider):
         if self.closed or provider is None:
@@ -83,7 +87,16 @@ class Bridge:
         async def build(payloads):
             items = await prepare(payloads)
             if self.active:
-                self.attach(provider, items)
+                clip = self.attach(provider, items)
+                playback = CURRENT.get()
+                state = _QUERY.get()
+                if (
+                    playback
+                    and state
+                    and playback.provider is provider
+                    and state["cid"] == playback.cid
+                ):
+                    await playback.apply(items, clip)
             return items
 
         async def ask(*args, **kwargs):
@@ -168,11 +181,11 @@ class Bridge:
                 else:
                     part.text = text
                 if not hit:
-                    hit = turn, clip, response.name if response else "input"
+                    hit = turn, clip, response.name if response else "input", match[0]
                 break
         if not hit:
             return
-        turn, clip, source = hit
+        turn, clip, source, receipt = hit
         media = types.Part.from_bytes(data=clip.data, mime_type=clip.mime)
         if clip.fps:
             media.video_metadata = types.VideoMetadata(fps=clip.fps)
@@ -180,6 +193,12 @@ class Bridge:
         instruction = RULE
         if turn.notes and turn.notes.claimed:
             instruction += turn.notes.attach(clip, source)
+            if (
+                turn.notes.playback
+                and turn.notes.playback is CURRENT.get()
+                and clip.mime.startswith(("image/", "video/"))
+            ):
+                turn.notes.playback.receipts[receipt] = clip, instruction
         elif not state.get("stream") and self.archive.config.get("save_notes", True):
             suffix = "[[NM_" + secrets.token_hex(6) + "]]"
             state.update(suffix=suffix, scope=turn.scope, key=clip.key)
@@ -188,6 +207,7 @@ class Bridge:
                 "仅描述所见所闻，限100字，不含聊天信息；调用工具时不写。"
             )
         parts.append(types.Part(text=instruction))
+        return clip
 
     def extract(self, reply, state):
         body, sep, note = (reply.completion_text or "").partition(state["suffix"])

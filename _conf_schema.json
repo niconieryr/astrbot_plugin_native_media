@@ -17,11 +17,12 @@
   "history": {
     "type": "bool",
     "description": "允许在当前会话按编号重看",
+    "hint": "配合安安酒馆 1.25.0+ 结构化回复，图片和视频各自从首次载入起保留三轮，第四轮仅回放摘要。原件缓存受归档总容量限制。",
     "default": true
   },
   "save_notes": {
     "type": "bool",
-    "description": "记录音视频摘要",
+    "description": "记录图片和音视频摘要",
     "hint": "酒馆结构化模式复用工具摘要，其余模式在非流式回复中提取。均不单独请求模型。",
     "default": true
   },

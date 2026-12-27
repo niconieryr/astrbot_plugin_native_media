@@ -91,7 +91,11 @@ class Archive:
         with closing(sqlite3.connect(self.db)) as db:
             db.execute("""CREATE TABLE IF NOT EXISTS clips (
                 id TEXT PRIMARY KEY, scope TEXT, size INTEGER, note TEXT DEFAULT '')""")
-            for path in self.root.glob("media_*.bin"):
+            db.execute("""CREATE TABLE IF NOT EXISTS formats (
+                id TEXT PRIMARY KEY, mime TEXT NOT NULL)""")
+            for path in self.root.glob("*.bin"):
+                if not path.stem.startswith(("media_", "image_", "part_")):
+                    continue
                 if not db.execute(
                     "SELECT 1 FROM clips WHERE id=?", (path.stem,)
                 ).fetchone():
@@ -115,6 +119,46 @@ class Archive:
             if total > cap:
                 (self.root / (key + ".bin")).unlink(missing_ok=True)
                 db.execute("DELETE FROM clips WHERE id=?", (key,))
+                db.execute("DELETE FROM formats WHERE id=?", (key,))
+
+    def snapshot(self, scope, mime, data, original=None):
+        """Keep only the actual input bytes. Reuse an unmodified original video."""
+        if not data or len(data) > 32 * MB:
+            raise MediaError("媒体超过单次缓存上限。")
+        digest = hashlib.sha256(scope.encode())
+        digest.update(data)
+        suffix = digest.hexdigest()[:24]
+        if original and original == "media_" + suffix:
+            self.lookup(scope, original)
+            return original
+        key = ("image_" if mime.startswith("image/") else "part_") + suffix
+        with closing(sqlite3.connect(self.db)) as db, db:
+            db.execute("BEGIN IMMEDIATE")
+            dest = self.root / (key + ".bin")
+            if not dest.is_file():
+                with tempfile.TemporaryDirectory(dir=self.root) as tmp:
+                    source = Path(tmp) / "data"
+                    source.write_bytes(data)
+                    os.replace(source, dest)
+            db.execute(
+                "INSERT OR IGNORE INTO clips(id,scope,size) VALUES (?,?,?)",
+                (key, scope, len(data)),
+            )
+            db.execute(
+                "UPDATE clips SET rowid=(SELECT MAX(rowid)+1 FROM clips) WHERE id=?",
+                (key,),
+            )
+            db.execute("INSERT OR REPLACE INTO formats VALUES (?,?)", (key, mime))
+            self.prune(db)
+        return key
+
+    def image(self, scope, key):
+        path = self.lookup(scope, key)
+        with closing(sqlite3.connect(self.db)) as db:
+            row = db.execute("SELECT mime FROM formats WHERE id=?", (key,)).fetchone()
+        if not row or not row[0].startswith("image/"):
+            raise MediaError("这张图片暂时无法重看。")
+        return Clip(key, path.read_bytes(), row[0], f"{key} 图片 已载入原图。")
 
     def save(self, source, scope):
         if not source.is_file() or not 0 < source.stat().st_size <= MAX_SOURCE:
@@ -156,7 +200,7 @@ class Archive:
     def recent(self, scope):
         with closing(sqlite3.connect(self.db)) as db:
             return db.execute(
-                "SELECT id,note FROM clips WHERE scope=? ORDER BY rowid DESC LIMIT 3",
+                "SELECT id,note FROM clips WHERE scope=? AND id GLOB 'media_*' ORDER BY rowid DESC LIMIT 3",
                 (scope,),
             ).fetchall()
 

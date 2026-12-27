@@ -1,7 +1,7 @@
 name: astrbot_plugin_native_media
 display_name: Native Media 原生音视频
-desc: 将 QQ 视频和插件媒体交给当前 Gemini 主模型，支持同轮摘要和按会话分段重看。
-version: "1.1.0"
+desc: 将 QQ 视频和插件媒体交给当前 Gemini 主模型，支持按会话重看和配合酒馆回放三轮图片与视频。
+version: "1.2.0"
 author: niconieryr
 repo: https://github.com/niconieryr/astrbot_plugin_native_media
 astrbot_version: ">=4.30.5,<5"
