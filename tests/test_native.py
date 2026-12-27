@@ -119,7 +119,9 @@ class NativeTests(unittest.IsolatedAsyncioTestCase):
         self.seen.append(data)
         parts = data["contents"][-1]["parts"]
         match = re.search(r"\[\[NM_[0-9a-f]+\]\]", str(parts))
-        if self.req.prompt == "tool" and len(data["contents"]) == 1:
+        if getattr(self, "plan", None):
+            part = {"functionCall": {"name": self.plan.pop(0), "args": {}}}
+        elif self.req.prompt == "tool" and len(data["contents"]) == 1:
             part = {"functionCall": {"name": "bili_understand", "args": {}}}
         else:
             part = {"text": "OK" + (match[0] + "demo note" if match else "")}
@@ -150,7 +152,7 @@ class NativeTests(unittest.IsolatedAsyncioTestCase):
             streaming=stream,
             request_max_retries=1,
         )
-        async for _ in runner.step_until_done(4):
+        async for _ in runner.step_until_done(6):
             pass
         self.assertEqual(runner.get_final_llm_resp().completion_text, "OK")
         self.assertNotIn("AAAA", str(runner.run_context.messages))
@@ -311,6 +313,77 @@ class NativeTests(unittest.IsolatedAsyncioTestCase):
         turn.created -= 700
         self.plugin.bridge.expire()
         self.assertIsNone(self.plugin.turn(self.e))
+
+    async def test_streamed_audio_survives_search_and_partial_review(self):
+        audio = self.root / "tone.mp3"
+        await asyncio.to_thread(
+            subprocess.run,
+            ["ffmpeg", "-v", "error", "-y", "-i", str(self.path), "-vn", str(audio)],
+            check=True,
+        )
+        self.plan = ["load_audio", "search", "review_audio", "search"]
+        self.req.func_tool = ToolSet(
+            tools=[
+                FunctionTool(
+                    name=name,
+                    description=name,
+                    parameters={"type": "object", "properties": {}},
+                    handler=AsyncMock(),
+                )
+                for name in dict.fromkeys(self.plan)
+            ]
+        )
+        await self.plugin.on_request(self.e, self.req)
+        notes = self.e.get_extra(OFFER)
+        notes.claimed = True
+
+        async def execute(tool, run_context, **kwargs):
+            notes.step = len(self.seen) + 1
+            if tool.name == "load_audio":
+                result = await self.plugin.watch(self.e, audio)
+            elif tool.name == "review_audio":
+                result = await self.plugin.review(self.e, notes.rows[0]["id"], 1, 1.8)
+            else:
+                result = "search result"
+            yield CallToolResult(content=[TextContent(type="text", text=result)])
+
+        self.execute = execute
+        with notes.playback.bind():
+            await self.chat(stream=True)
+        self.assertEqual(len(self.seen), 5)
+        for before, after in ((1, 2), (3, 4)):
+            previous = self.seen[before]["contents"]
+            self.assertTrue(self.seen[after]["contents"][: len(previous)] == previous)
+        for request, count in zip(self.seen, (0, 1, 1, 2, 2)):
+            parts = [p for c in request["contents"] for p in c["parts"]]
+            blobs = [p["inlineData"] for p in parts if "inlineData" in p]
+            self.assertEqual(len(blobs), count)
+            if blobs:
+                self.assertEqual(
+                    base64.urlsafe_b64decode(blobs[0]["data"]), audio.read_bytes()
+                )
+            self.assertTrue(
+                all(
+                    b.get("mimeType", b.get("mime_type")) == "audio/mpeg" for b in blobs
+                )
+            )
+            self.assertNotIn("[nm:", str(parts))
+            for n in range(1, count + 1):
+                self.assertEqual(str(parts).count(f"本段为媒体{n}。"), 1)
+                self.assertIn(f"【媒体{n}】", str(parts))
+        self.assertIn("1–1.8 秒", str(self.seen[-1]))
+        self.assertEqual(
+            [r["kind"] for r in notes.playback.current], ["audio", "audio"]
+        )
+        self.assertEqual([r["step"] for r in notes.rows], [2, 4])
+        self.assertEqual(notes.rows[0]["id"], notes.rows[1]["id"])
+        notes.finish(
+            "搜索完成【媒体1】全程纯音【/媒体1】【媒体2】片段仍为纯音【/媒体2】", True
+        )
+        self.assertEqual([r["status"] for r in notes.rows], ["saved", "kept"])
+        self.assertEqual(self.plugin.archive.recent(notes.scope)[0][1], "全程纯音")
+        await self.plugin.done(self.e, None, None)
+        self.assertFalse(notes.playback.receipts)
 
     async def test_audio(self):
         audio = self.root / "sound.mp3"

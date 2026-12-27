@@ -196,7 +196,7 @@ class Bridge:
             if (
                 turn.notes.playback
                 and turn.notes.playback is CURRENT.get()
-                and clip.mime.startswith(("image/", "video/"))
+                and clip.playback_kind
             ):
                 turn.notes.playback.receipts[receipt] = clip, instruction
         elif not state.get("stream") and self.archive.config.get("save_notes", True):

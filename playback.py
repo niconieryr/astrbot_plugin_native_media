@@ -97,7 +97,7 @@ class Playback:
                         digest=hashlib.sha256(blob.data).hexdigest(),
                     ),
                 )
-        if clip and (clip.mime.startswith("video/") or clip.mime.startswith("image/")):
+        if clip and clip.playback_kind:
             if not any(r.get("label") == clip.label for r in self.current):
                 n = next(
                     (
@@ -116,9 +116,7 @@ class Playback:
                             id=clip.key,
                             label=clip.label,
                             fps=clip.fps,
-                            kind="video"
-                            if clip.mime.startswith("video/")
-                            else "review",
+                            kind=clip.playback_kind,
                             mime=clip.mime,
                             digest=hashlib.sha256(clip.data).hexdigest()
                             if clip.mime.startswith("image/")
@@ -156,9 +154,15 @@ class Playback:
         label = row.get("id", "")
         tag = f"图像{row['image']}" if "image" in row else f"媒体{row['media']}"
         reason = "已转为摘要" if row["age"] > 3 else "原件不可用"
+        if row.get("media"):
+            label = row.get("label", label).split("。")[0].replace("已载入", "片段")
         summary = row.get("summary") or "未生成描述，勿猜测细节"
-        if in_brief:
+        if in_brief and row.get("summary"):
             summary = f"见对应回复工具摘要中的【{tag}】"
+        elif not row.get("summary") and row.get("turn_summary"):
+            summary = "缺少单段描述，可参考对应回复的整轮工具摘要，勿据此推测附件细节"
+        if not row.get("summary") and row["age"] > 3:
+            reason = "已过回放期"
         return f"历史附件 {label}（{reason}）{summary}"
 
     def keep_receipts(self, items):

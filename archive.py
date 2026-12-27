@@ -30,6 +30,13 @@ class Clip:
     fps: float = 0
     partial: bool = False
 
+    @property
+    def playback_kind(self):
+        # Use the same eligibility for tool continuations and later turns.
+        return {"image": "review", "video": "video", "audio": "audio"}.get(
+            self.mime.partition("/")[0]
+        )
+
 
 async def run(*args, timeout=90):
     try:
@@ -122,7 +129,7 @@ class Archive:
                 db.execute("DELETE FROM formats WHERE id=?", (key,))
 
     def snapshot(self, scope, mime, data, original=None):
-        """Keep only the actual input bytes. Reuse an unmodified original video."""
+        """Keep only the actual input bytes. Reuse an unmodified original."""
         if not data or len(data) > 32 * MB:
             raise MediaError("媒体超过单次缓存上限。")
         digest = hashlib.sha256(scope.encode())

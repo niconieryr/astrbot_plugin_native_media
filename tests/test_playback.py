@@ -2,7 +2,8 @@ import tempfile
 import unittest
 
 from google.genai import types
-from astrbot_plugin_native_media.archive import Archive, MediaError
+from astrbot_plugin_native_media.archive import Archive, Clip, MediaError
+from astrbot_plugin_native_media.notes import ToolNotes
 from astrbot_plugin_native_media.playback import Playback, image_blobs
 
 
@@ -58,6 +59,72 @@ class PlaybackTests(unittest.TestCase):
         self.assertEqual(len(list(image_blobs(items))), 1)
         self.assertEqual(items[0].parts[0].text, "[nm:other]")
         self.assertFalse(view.current)
+
+    def test_audio_segments_replay_exact_bytes_then_only_their_notes(self):
+        source = self.archive.root / "source"
+        source.write_bytes(b"full audio")
+        key = self.archive.save(source, "room")
+        clips = [
+            Clip(key, source.read_bytes(), "audio/mpeg", f"{key} 音频 已载入 0–8 秒。"),
+            Clip(
+                key,
+                b"excerpt",
+                "audio/mpeg",
+                f"{key} 音频 已载入 4–8 秒。",
+                partial=True,
+            ),
+        ]
+        notes = ToolNotes(self.archive, "room", True)
+        view = self.view
+        view.media_rows = notes.rows
+        first = notes.attach(clips[0], "load")
+        view.capture([], clips[0])
+        second = notes.attach(clips[1], "review")
+        self.assertIn("媒体1（音频 0–8 秒）", second)
+        self.assertIn("媒体2（音频 4–8 秒）", second)
+        self.assertEqual(first, notes.attach(clips[0], "load"))
+        for _ in range(2):
+            view.capture([], clips[1])
+        self.assertEqual(len(view.current), 2)
+        full, excerpt = view.current
+        self.assertEqual(full["ref"], key)
+        self.assertNotEqual(full["ref"], excerpt["ref"])
+        full["summary"], excerpt["summary"] = "雨声", "雷声"
+        for age in (2, 3, 4):
+            replay = Playback(self.archive, "room", object(), "cid")
+            parts = [
+                types.Part(text=replay.placeholder(r, age)["text"])
+                for r in view.current
+            ]
+            items = [types.UserContent(parts=parts)]
+            replay.project(items, None)
+            sent = items[0].parts
+            blobs = [p.inline_data for p in sent if p.inline_data]
+            self.assertFalse(replay.current)
+            self.assertFalse(replay.receipts)
+            self.assertNotIn("tool_summary", str(sent))
+            if age < 4:
+                self.assertEqual([b.data for b in blobs], [c.data for c in clips])
+                self.assertEqual([b.mime_type for b in blobs], ["audio/mpeg"] * 2)
+                self.assertFalse(any(p.video_metadata for p in sent))
+            else:
+                self.assertFalse(blobs)
+                self.assertIn("0–8 秒", sent[0].text)
+                self.assertIn("雨声", sent[0].text)
+                self.assertIn("4–8 秒", sent[1].text)
+                self.assertIn("雷声", sent[1].text)
+        other = Playback(self.archive, "elsewhere", object(), "cid")
+        self.assertIsNone(other.restore(dict(full, age=2)))
+        self.archive.lookup("room", key).unlink()
+        self.assertIsNone(view.restore(dict(excerpt, age=2)))
+
+    def test_missing_clip_description_only_references_available_turn_notes(self):
+        row = dict(media=1, kind="audio", age=4, summary="")
+        self.assertIn(
+            "整轮工具摘要", self.view.description(dict(row, turn_summary=True))
+        )
+        self.assertNotIn("工具摘要", self.view.description(row))
+        self.assertNotIn("【媒体1】", self.view.description(row, in_brief=True))
 
     def test_missing_image_does_not_reassign_other_slots(self):
         self.view.reset(["input", "quote"])

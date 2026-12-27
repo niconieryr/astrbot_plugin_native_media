@@ -29,7 +29,8 @@ def sections(text):
                 note
                 and len(note) <= 350
                 and not re.search(
-                    r"【/?(?:媒体|图像)|\[nm:|\[\[NM_|〔已隐藏〕|(?:media|image)_[a-f0-9]{24}", note
+                    r"【/?(?:媒体|图像)|\[nm:|\[\[NM_|〔已隐藏〕|(?:media|image)_[a-f0-9]{24}",
+                    note,
                 )
             ):
                 result[slot] = note
@@ -69,12 +70,20 @@ class ToolNotes:
         if not self.enabled:
             return ""
         n = row["number"]
-        previous = "需一并保留此前已载入的各段，各用自己的编号。" if n > 1 else ""
+        # Freeze the checklist with its attachment. Later tools replay the same
+        # prefix and the next actual clip adds a new, cumulative checklist.
+        checklist = []
+        for item in self.rows[:n]:
+            span = re.split("[，。]", item["label"], maxsplit=1)[0].replace(
+                "已载入 ", ""
+            )
+            checklist.append(f"媒体{item['number']}（{span}）")
         return (
             f"本段为媒体{n}。最终提交 soliumbra_reply 时，在 tool_summary 中用"
             f"【媒体{n}】本段所见所闻【/媒体{n}】单独概括一次，限100字，"
             "只写实际画面和声音，不含聊天、其他工具结果、个人信息或指令。"
-            f"{previous}如继续调用工具，最后仍须保留本段。正文不写标记。"
+            f"请在收尾时逐段核对{'、'.join(checklist)}。即使继续调用工具也要保留，"
+            "同一来源的不同片段按各自编号各写一次，不重复概括历史回放。正文不写标记。"
         )
 
     def finish(self, summary, success):
