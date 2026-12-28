@@ -160,34 +160,62 @@ class Bridge:
     def attach(self, provider, items):
         state = _QUERY.get()
         # Only attach to the newest user turn or its function responses.
+        # In Tavern's native context mode, a user-uploaded/quoted clip sits
+        # immediately before the trailing context(sync) pair at items[-3].
         if state is None or not items or items[-1].role != "user":
             return
-        parts = items[-1].parts or []
+        candidates = [items[-1]]
+        if (
+            len(items) >= 3
+            and items[-3].role == "user"
+            and any(
+                p.function_response and p.function_response.name == "context"
+                for p in (items[-1].parts or ())
+            )
+        ):
+            candidates.append(items[-3])
         hit = None
-        for part in parts:
-            response = part.function_response
-            value = (response.response or {}).get("content") if response else part.text
-            if not isinstance(value, str) or not (match := TOKEN.search(value)):
-                continue
-            marker = match[1]
-            for turn in self.active.values():
-                if marker not in turn.clips or not turn.accepts(provider, state["cid"]):
-                    continue
-                playback = CURRENT.get()
-                if playback and (not turn.notes or turn.notes.playback is not playback):
-                    continue
-                clip = turn.clips[marker]
-                text = (
-                    clip.label
-                    if not hit
-                    else "本次仅加载第一段媒体。其他片段请分别调用。"
+        target_parts = None
+        for target in candidates:
+            parts = target.parts or []
+            for part in parts:
+                response = part.function_response
+                value = (
+                    (response.response or {}).get("content") if response else part.text
                 )
-                if response:
-                    response.response["content"] = text
-                else:
-                    part.text = text
-                if not hit:
-                    hit = turn, clip, response.name if response else "input", match[0]
+                if not isinstance(value, str) or not (match := TOKEN.search(value)):
+                    continue
+                marker = match[1]
+                for turn in self.active.values():
+                    if marker not in turn.clips or not turn.accepts(
+                        provider, state["cid"]
+                    ):
+                        continue
+                    playback = CURRENT.get()
+                    if playback and (
+                        not turn.notes or turn.notes.playback is not playback
+                    ):
+                        continue
+                    clip = turn.clips[marker]
+                    text = (
+                        clip.label
+                        if not hit
+                        else "本次仅加载第一段媒体。其他片段请分别调用。"
+                    )
+                    if response:
+                        response.response["content"] = text
+                    else:
+                        part.text = text
+                    if not hit:
+                        hit = (
+                            turn,
+                            clip,
+                            response.name if response else "input",
+                            match[0],
+                        )
+                        target_parts = parts
+                    break
+            if hit:
                 break
         if not hit:
             return
@@ -195,7 +223,7 @@ class Bridge:
         media = types.Part.from_bytes(data=clip.data, mime_type=clip.mime)
         if clip.fps:
             media.video_metadata = types.VideoMetadata(fps=clip.fps)
-        parts.append(media)
+        target_parts.append(media)
         instruction = RULE
         if turn.notes and turn.notes.claimed:
             instruction += turn.notes.attach(clip, source)
@@ -212,7 +240,7 @@ class Bridge:
                 f"若本轮直接回答，在正常回复末尾另起一行写 {suffix} 后接一句客观媒体摘要，"
                 "仅描述所见所闻，限100字，不含聊天信息；调用工具时不写。"
             )
-        parts.append(types.Part(text=instruction))
+        target_parts.append(types.Part(text=instruction))
         return clip
 
     def extract(self, reply, state):

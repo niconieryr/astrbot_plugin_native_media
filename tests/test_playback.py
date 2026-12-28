@@ -167,3 +167,64 @@ class PlaybackTests(unittest.TestCase):
         part = types.Part.from_bytes(data=b"abc", mime_type="image/jpeg")
         self.view.project([types.UserContent(parts=[part])], None)
         self.assertFalse(self.view.current)
+
+    def test_image_notice_stays_pinned_and_placeholder_is_deterministic(self):
+        view = self.view
+        pic = types.Part.from_bytes(data=b"abc", mime_type="image/png")
+        view.reset(["input"])
+        view.total = 1
+        step1 = [types.UserContent(parts=[pic])]
+        view.project(step1, None)
+        self.assertIn("本轮新图片共1张", step1[0].parts[-1].text)
+        # Next tool step appends another user message without new images:
+        # notice stays pinned on step1[0] so prefix bytes never mutate.
+        view.reset(["input"])
+        view.total = 1
+        step2 = [
+            types.UserContent(parts=[pic]),
+            types.UserContent(parts=[types.Part(text="tool result")]),
+        ]
+        view.project(step2, None)
+        self.assertEqual(len(step2[0].parts), 2)
+        self.assertIn("本轮新图片共1张", step2[0].parts[-1].text)
+        self.assertEqual(len(step2[1].parts), 1)
+        row = dict(image=1, id="image_abc", ref="image_abc")
+        a = Playback(self.archive, "room", "t1").placeholder(row, 2)["text"]
+        b = Playback(self.archive, "room", "t2").placeholder(row, 2)["text"]
+        self.assertEqual(a, b)
+
+    def test_attach_finds_user_clip_before_context_sync(self):
+        from astrbot_plugin_native_media.bridge import Bridge, Turn, _QUERY
+
+        bridge = Bridge(self.archive)
+        provider = object()
+        t = Turn("room", "cid", (provider,))
+        clip = Clip("media_1", b"video-bytes", "video/mp4", "media_1 有声视频 已载入")
+        receipt = t.stage(clip)
+        bridge.active[t.token] = t
+        items = [
+            types.UserContent(parts=[types.Part(text=receipt)]),
+            types.ModelContent(
+                parts=[
+                    types.Part.from_function_call(
+                        name="context", args={"query": "sync"}
+                    )
+                ]
+            ),
+            types.UserContent(
+                parts=[
+                    types.Part.from_function_response(
+                        name="context", response={"name": "context", "content": "{}"}
+                    )
+                ]
+            ),
+        ]
+        tok = _QUERY.set({"cid": "cid", "stream": True})
+        try:
+            attached = bridge.attach(provider, items)
+        finally:
+            _QUERY.reset(tok)
+        self.assertIs(attached, clip)
+        self.assertEqual(items[0].parts[0].text, clip.label)
+        self.assertEqual(items[0].parts[1].inline_data.data, b"video-bytes")
+        self.assertEqual(len(items[2].parts), 1)

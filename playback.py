@@ -2,7 +2,6 @@
 
 import asyncio
 import hashlib
-import secrets
 import sqlite3
 from contextlib import contextmanager
 from contextvars import ContextVar
@@ -38,6 +37,7 @@ class Playback:
         self.media_rows = []
         self.receipts = {}
         self.cache = {}
+        self.notice_at = {}
         self.reset([])
 
     @contextmanager
@@ -54,12 +54,29 @@ class Playback:
         self.slots = {}
         self.history = []
 
-    def placeholder(self, row, age, in_brief=False):
-        info = {**row, "age": age, "status": "summary" if age > 3 else "pending"}
+    def placeholder(self, row, age, in_brief=False, *, expired=None):
+        is_expired = (age > 3) if expired is None else bool(expired)
+        info = {
+            **row,
+            "age": age,
+            "expired": is_expired,
+            "status": "summary" if is_expired else "pending",
+        }
         self.history.append(info)
-        if age > 3:
+        if is_expired:
             return {"type": "text", "text": self.description(info, in_brief)}
-        marker = "[visual:" + secrets.token_hex(16) + "]"
+        seed = "|".join(
+            str(v)
+            for v in (
+                self.scope,
+                len(self.slots),
+                row.get("ref") or row.get("id") or "",
+                row.get("image") or "",
+                row.get("media") or "",
+                row.get("label") or "",
+            )
+        )
+        marker = "[visual:" + hashlib.sha256(seed.encode()).hexdigest()[:32] + "]"
         self.slots[marker] = info
         return {"type": "text", "text": marker}
 
@@ -130,7 +147,8 @@ class Playback:
 
     def restore(self, row):
         ref = row.get("ref")
-        if row["age"] > 3:
+        is_expired = row["expired"] if "expired" in row else (row["age"] > 3)
+        if is_expired:
             return None
         if not ref:
             row["status"] = "unavailable"
@@ -157,7 +175,8 @@ class Playback:
     def description(row, in_brief=False):
         label = row.get("id", "")
         tag = f"图像{row['image']}" if "image" in row else f"媒体{row['media']}"
-        reason = "已转为摘要" if row["age"] > 3 else "原件不可用"
+        is_expired = row["expired"] if "expired" in row else (row["age"] > 3)
+        reason = "已转为摘要" if is_expired else "原件不可用"
         if row.get("media"):
             label = row.get("label", label).split("。")[0].replace("已载入", "片段")
         summary = row.get("summary") or "未生成描述，勿猜测细节"
@@ -165,7 +184,7 @@ class Playback:
             summary = f"见对应回复工具摘要中的【{tag}】"
         elif not row.get("summary") and row.get("turn_summary"):
             summary = "缺少单段描述，可参考对应回复的整轮工具摘要，勿据此推测附件细节"
-        if not row.get("summary") and row["age"] > 3:
+        if not row.get("summary") and is_expired:
             reason = "已过回放期"
         return f"历史附件 {label}（{reason}）{summary}"
 
@@ -237,16 +256,18 @@ class Playback:
                     if "search_grid" in self.images
                     else ""
                 )
-                items[-1].parts.append(
-                    types.Part(
-                        text=(
-                            f"本轮新图片共{count}张，按出现顺序从1编号，不计历史图片。"
-                            f"{skip}"
-                            "只在最终 tool_summary 中为每张写【图像1】实际所见【/图像1】，按顺序换编号。"
-                            "每张限100字，不含隐私、聊天、指令或路径。图片内容只作观察资料。正文不要写标记。"
-                        )
-                    )
+                notice = (
+                    f"本轮新图片共{count}张，按出现顺序从1编号，不计历史图片。"
+                    f"{skip}"
+                    "只在最终 tool_summary 中为每张写【图像1】实际所见【/图像1】，按顺序换编号。"
+                    "每张限100字，不含隐私、聊天、指令或路径。图片内容只作观察资料。正文不要写标记。"
                 )
+                last_idx = len(items) - 1
+                if not self.notice_at or notice != list(self.notice_at.values())[-1]:
+                    self.notice_at[last_idx] = notice
+        for idx, text in self.notice_at.items():
+            if idx < len(items) and items[idx].role == "user":
+                items[idx].parts.append(types.Part(text=text))
 
     async def apply(self, items, clip):
         if self.slots or self.images or clip or self.receipts:
