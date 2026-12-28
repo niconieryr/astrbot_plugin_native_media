@@ -31,9 +31,9 @@ def image_blobs(items):
 class Playback:
     """A new instance per agent turn. Only the host can register replay slots."""
 
-    def __init__(self, archive, scope, provider, cid):
+    def __init__(self, archive, scope, turn_token):
         self.archive, self.scope = archive, scope
-        self.provider, self.cid = provider, cid
+        self.turn_token = turn_token
         self.current = []
         self.media_rows = []
         self.receipts = {}

@@ -12,7 +12,7 @@ class PlaybackTests(unittest.TestCase):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         self.archive = Archive(tmp.name, {})
-        self.view = Playback(self.archive, "room", object(), "cid")
+        self.view = Playback(self.archive, "room", "turn")
 
     def test_images_age_once_per_projection_and_survive_cleanup(self):
         view = self.view
@@ -28,7 +28,7 @@ class PlaybackTests(unittest.TestCase):
             self.archive.image("other", row["id"])
         self.assertFalse(self.archive.recent("room"))
         for age in (2, 3, 4):
-            old = Playback(self.archive, "room", object(), "cid")
+            old = Playback(self.archive, "room", "old")
             token = old.placeholder(row, age)["text"]
             items = [types.UserContent(parts=[types.Part(text=token)])]
             old.project(items, None)
@@ -126,7 +126,7 @@ class PlaybackTests(unittest.TestCase):
         self.assertNotEqual(full["ref"], excerpt["ref"])
         full["summary"], excerpt["summary"] = "雨声", "雷声"
         for age in (2, 3, 4):
-            replay = Playback(self.archive, "room", object(), "cid")
+            replay = Playback(self.archive, "room", "replay")
             parts = [
                 types.Part(text=replay.placeholder(r, age)["text"])
                 for r in view.current
@@ -148,7 +148,7 @@ class PlaybackTests(unittest.TestCase):
                 self.assertIn("雨声", sent[0].text)
                 self.assertIn("4–8 秒", sent[1].text)
                 self.assertIn("雷声", sent[1].text)
-        other = Playback(self.archive, "elsewhere", object(), "cid")
+        other = Playback(self.archive, "elsewhere", "other")
         self.assertIsNone(other.restore(dict(full, age=2)))
         self.archive.lookup("room", key).unlink()
         self.assertIsNone(view.restore(dict(excerpt, age=2)))

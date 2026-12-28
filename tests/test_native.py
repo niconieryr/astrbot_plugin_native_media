@@ -76,6 +76,9 @@ class NativeTests(unittest.IsolatedAsyncioTestCase):
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)
         self.seen = []
+        self.paths = []
+        self.fail_at = set()
+        self.fallbacks = []
         app = web.Application()
         app.router.add_post("/{tail:.*}", self.endpoint)
         server = TestServer(app)
@@ -95,6 +98,7 @@ class NativeTests(unittest.IsolatedAsyncioTestCase):
         self.orig = self.provider._prepare_conversation
         self.addAsyncCleanup(self.provider.terminate)
         self.ctx = Mock()
+        self.ctx.get_config.return_value = {}
         self.ctx.get_using_provider_async = AsyncMock(return_value=self.provider)
         with patch.object(StarTools, "get_data_dir", return_value=Path(temp.name)):
             self.plugin = NativeMedia(self.ctx, {})
@@ -117,6 +121,12 @@ class NativeTests(unittest.IsolatedAsyncioTestCase):
     async def endpoint(self, request):
         data = await request.json()
         self.seen.append(data)
+        self.paths.append(request.path)
+        if len(self.seen) in self.fail_at:
+            return web.json_response(
+                {"error": {"code": 400, "message": "Simulated provider failure"}},
+                status=400,
+            )
         parts = data["contents"][-1]["parts"]
         match = re.search(r"\[\[NM_[0-9a-f]+\]\]", str(parts))
         if getattr(self, "plan", None):
@@ -145,6 +155,7 @@ class NativeTests(unittest.IsolatedAsyncioTestCase):
         runner = ToolLoopAgentRunner()
         await runner.reset(
             provider=self.provider,
+            fallback_providers=self.fallbacks,
             request=self.req,
             run_context=ContextWrapper(context=None),
             tool_executor=SimpleNamespace(execute=self.execute),
@@ -298,6 +309,121 @@ class NativeTests(unittest.IsolatedAsyncioTestCase):
         self.req.conversation.cid = "other"
         await self.chat()
         self.assertNotIn("inlineData", str(self.seen[-1]))
+
+    def add_fallbacks(self, *models):
+        registry = {}
+        for model in models:
+            provider = ProviderGoogleGenAI(
+                {**self.provider.provider_config, "id": model, "model": model}, {}
+            )
+            self.addAsyncCleanup(provider.terminate)
+            self.fallbacks.append(provider)
+            registry[model] = provider
+        self.ctx.get_provider_by_id.side_effect = registry.get
+        self.ctx.get_config.return_value = {
+            "agent": {"config": {"model": {"fallback_provider_ids": list(models)}}}
+        }
+
+    async def test_fallback_quoted_video_and_unload(self):
+        self.add_fallbacks("gemini-4-hydrogen")
+        original = self.fallbacks[0]._prepare_conversation
+        self.fail_at = {1}
+        await self.receive(quoted=True)
+        await self.chat()
+        self.assertEqual(len(self.seen), 2)
+        self.assertIn("gemini-4-hydrogen", self.paths[-1])
+        self.check_video()
+        self.assertNotIn("[nm:", str(self.seen[-1]))
+        await self.plugin.terminate()
+        self.assertEqual(self.fallbacks[0]._prepare_conversation, original)
+
+    async def test_fallback_streamed_tool_video_and_review(self):
+        self.add_fallbacks("gemini-4-hydrogen", "gemini-3.8-flash")
+        self.fail_at = {2, 3}
+        self.plan = ["bili_understand", "native_media_review"]
+        self.req.func_tool = ToolSet(
+            tools=[
+                FunctionTool(
+                    name=name,
+                    description=name,
+                    parameters={"type": "object", "properties": {}},
+                    handler=AsyncMock(),
+                )
+                for name in self.plan
+            ]
+        )
+        await self.plugin.on_request(self.e, self.req)
+        notes = self.e.get_extra(OFFER)
+        notes.claimed = True
+
+        async def execute(tool, run_context, **kwargs):
+            if tool.name == "bili_understand":
+                result = await self.plugin.watch(self.e, self.path)
+            else:
+                result = await self.plugin.review(self.e, notes.rows[0]["id"], 0, 1, 4)
+            yield CallToolResult(content=[TextContent(type="text", text=result)])
+
+        self.execute = execute
+        with notes.playback.bind():
+            await self.chat(stream=True)
+        self.assertEqual(len(self.seen), 5)
+        for path, name in zip(self.paths[1:], ("helium", "hydrogen", "flash", "flash")):
+            self.assertIn(name, path)
+        for body, count in zip(self.seen, (0, 1, 1, 1, 2)):
+            parts = [p for msg in body["contents"] for p in msg["parts"]]
+            videos = [p["inlineData"] for p in parts if "inlineData" in p]
+            self.assertEqual(len(videos), count)
+            if videos:
+                self.assertEqual(
+                    base64.urlsafe_b64decode(videos[0]["data"]), self.path.read_bytes()
+                )
+            self.assertNotIn("[nm:", str(parts))
+        self.assertEqual(len(notes.rows), 2)
+        self.assertEqual(len(notes.playback.current), 2)
+        self.assertIn("0–1 秒", str(self.seen[-1]))
+
+    async def test_fallback_requires_this_turn_and_conversation(self):
+        self.add_fallbacks("gemini-4-hydrogen")
+        other = self.fallbacks[0]
+        self.assertTrue(self.plugin.bridge.bind(other))
+        configured = self.ctx.get_config.return_value
+        self.ctx.get_config.return_value = {}
+        await self.receive()
+        self.fail_at = {1}
+        await self.chat()
+        self.assertNotIn("inlineData", str(self.seen[-1]))
+        await self.plugin.done(self.e, None, None)
+        self.ctx.get_config.return_value = configured
+        self.req.extra_user_content_parts.clear()
+        await self.receive()
+        self.req.conversation.cid = "different"
+        self.fail_at = {3}
+        await self.chat()
+        self.assertNotIn("inlineData", str(self.seen[-1]))
+
+    async def test_fallback_replays_history_only_while_turn_is_active(self):
+        self.add_fallbacks("gemini-4-hydrogen")
+        await self.plugin.on_request(self.e, self.req)
+        turn = self.plugin.turn(self.e)
+        view = turn.notes.playback
+        key = self.plugin.archive.save(self.path, turn.scope)
+        row = {"id": key, "ref": key, "media": 1, "mime": "video/mp4", "kind": "video"}
+        marker = view.placeholder(row, age=2)["text"]
+        self.req.contexts = [
+            {"role": "user", "content": marker},
+            {"role": "assistant", "content": "seen"},
+        ]
+        self.fail_at = {1, 3}
+        with view.bind():
+            await self.chat(stream=True)
+            for body in self.seen:
+                self.assertNotIn(marker, str(body))
+                self.assertIn("inlineData", str(body))
+            await self.plugin.done(self.e, None, None)
+            await self.plugin.on_request(self.e, self.req)
+            await self.chat(stream=True)
+            self.assertNotIn("inlineData", str(self.seen[-1]))
+        self.assertEqual(len(self.seen), 4)
 
     async def test_review(self):
         await self.receive()

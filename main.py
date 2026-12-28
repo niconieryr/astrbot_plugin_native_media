@@ -64,6 +64,41 @@ class NativeMedia(Star):
             return self.context.get_provider_by_id(selected)
         return await self.context.get_using_provider_async(event.unified_msg_origin)
 
+    def media_providers(self, event, primary):
+        """Limit a receipt to Gemini instances selected for this conversation."""
+        providers = [primary]
+        try:
+            config = self.context.get_config(event.unified_msg_origin)
+        except (LookupError, OSError, RuntimeError, ValueError) as exc:
+            logger.warning("Native Media: 读取备用配置失败 (%s)", type(exc).__name__)
+            return (primary,)
+        for key in ("agent", "config", "model", "fallback_provider_ids"):
+            if not isinstance(config, dict):
+                return (primary,)
+            config = config.get(key)
+        if not isinstance(config, list):
+            return (primary,)
+        for key in config:
+            if not isinstance(key, str) or not key:
+                continue
+            try:
+                candidate = self.context.get_provider_by_id(key)
+                if any(candidate is p for p in providers):
+                    continue
+                if self.bridge.bind(candidate):
+                    providers.append(candidate)
+            except (
+                AttributeError,
+                LookupError,
+                RuntimeError,
+                TypeError,
+                ValueError,
+            ) as exc:
+                logger.warning(
+                    "Native Media: 备用供应商不可用 (%s)", type(exc).__name__
+                )
+        return tuple(providers)
+
     async def queue(self, event, loader):
         """Delay a command download until AstrBot admits a normal model request."""
         if not self.allowed(event) or not self.bridge.bind(await self.provider(event)):
@@ -99,12 +134,12 @@ class NativeMedia(Star):
             scope = hashlib.sha256(
                 f"{event.get_self_id()}\0{event.unified_msg_origin}\0{cid or secrets.token_hex(16)}".encode()
             ).hexdigest()
-            turn = Turn(scope, cid, provider)
+            turn = Turn(scope, cid, self.media_providers(event, provider))
             turn.notes = ToolNotes(
                 self.archive, scope, self.config.get("save_notes", True)
             )
             if cid and self.config.get("history", True):
-                turn.notes.playback = Playback(self.archive, scope, provider, cid)
+                turn.notes.playback = Playback(self.archive, scope, turn.token)
                 turn.notes.playback.media_rows = turn.notes.rows
             event.set_extra(OFFER, turn.notes)
             self.bridge.finish(event.get_extra(TURN))
