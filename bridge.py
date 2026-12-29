@@ -62,6 +62,8 @@ class Bridge:
             if turn.notes and turn.notes.playback:
                 turn.notes.playback.receipts.clear()
                 turn.notes.playback.cache.clear()
+                turn.notes.playback.review_labels.clear()
+                turn.notes.playback.reviewed.clear()
 
     def bind(self, provider):
         if self.closed or provider is None:
@@ -233,6 +235,7 @@ class Bridge:
                 and clip.playback_kind
             ):
                 turn.notes.playback.receipts[receipt] = clip, instruction
+                instruction += turn.notes.playback.review_caption(receipt, clip, source)
         elif not state.get("stream") and self.archive.config.get("save_notes", True):
             suffix = "[[NM_" + secrets.token_hex(6) + "]]"
             state.update(suffix=suffix, scope=turn.scope, key=clip.key)

@@ -53,6 +53,26 @@ class Playback:
         self.total = 0
         self.slots = {}
         self.history = []
+        # Optional host captions and confirmations live for one projection.
+        # Receipts can outlive a projection, but their numbering cannot.
+        self.review_labels = {}
+        self.reviewed = {}
+
+    def review_caption(self, marker, clip, source):
+        """Confirm only an image actually attached by the scoped review tool."""
+        entry = self.review_labels.get(marker)
+        if source != "native_media_review" or not entry:
+            return ""
+        key, digest, caption = entry
+        if (
+            clip.key != key
+            or clip.mime not in ("image/png", "image/jpeg", "image/webp")
+            or not 0 < len(clip.data) <= 32 * MB
+            or hashlib.sha256(clip.data).hexdigest() != digest
+        ):
+            return ""
+        self.reviewed[key, caption] = clip
+        return "\n" + caption
 
     def placeholder(self, row, age, in_brief=False, *, expired=None):
         is_expired = (age > 3) if expired is None else bool(expired)
@@ -214,6 +234,8 @@ class Playback:
                     blob = types.Part.from_bytes(data=clip.data, mime_type=clip.mime)
                     if clip.fps:
                         blob.video_metadata = types.VideoMetadata(fps=clip.fps)
+                    if response:
+                        instruction += self.review_caption(marker, clip, response.name)
                     appended.extend([blob, types.Part(text=instruction)])
                     break
             if appended:

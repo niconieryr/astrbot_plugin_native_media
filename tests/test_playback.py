@@ -1,3 +1,4 @@
+import hashlib
 import tempfile
 import unittest
 
@@ -59,6 +60,71 @@ class PlaybackTests(unittest.TestCase):
         self.assertEqual(len(list(image_blobs(items))), 1)
         self.assertEqual(items[0].parts[0].text, "[nm:other]")
         self.assertFalse(view.current)
+
+    def test_review_caption_requires_actual_attachment_and_current_projection(self):
+        from astrbot_plugin_native_media.bridge import Bridge, Turn, _QUERY
+
+        view = self.view
+        provider = object()
+        bridge = Bridge(self.archive)
+        self.addCleanup(bridge.close)
+        notes = ToolNotes(self.archive, "room", True, claimed=True, playback=view)
+        turn = Turn("room", "cid", (provider,), token=view.turn_token, notes=notes)
+        bridge.active[turn.token] = turn
+        ids = [self.archive.snapshot("room", "image/png", b) for b in (b"one", b"two")]
+        clips = [self.archive.image("room", ref) for ref in ids]
+        results = [turn.stage(clip) for clip in clips]
+        markers = [result.split()[0] for result in results]
+        labels = {
+            marker: (clip.key, hashlib.sha256(clip.data).hexdigest(), f"caption {i}")
+            for i, (marker, clip) in enumerate(zip(markers, clips, strict=True))
+        }
+
+        def message():
+            return types.UserContent(
+                parts=[
+                    types.Part.from_function_response(
+                        name="native_media_review", response={"content": result}
+                    )
+                    for result in results
+                ]
+            )
+
+        view.review_labels.update(labels)
+        item = message()
+        token = _QUERY.set({"cid": "cid"})
+        try:
+            with view.bind():
+                self.assertIs(bridge.attach(provider, [item]), clips[0])
+        finally:
+            _QUERY.reset(token)
+        self.assertEqual(view.reviewed, {(ids[0], "caption 0"): clips[0]})
+        self.assertIn("caption 0", item.parts[-1].text)
+        self.assertNotIn("caption 1", item.parts[-1].text)
+        self.assertEqual([p.data for p in image_blobs([item])], [b"one"])
+        self.assertNotIn("caption 0", view.receipts[markers[0]][1])
+        for variant in ("none", "bad_hash", "wrong_id", "renumber"):
+            view.reset([])
+            self.assertFalse(view.reviewed)
+            if variant != "none":
+                key, digest, _ = labels[markers[0]]
+                view.review_labels[markers[0]] = (
+                    ids[1] if variant == "wrong_id" else key,
+                    "0" * 64 if variant == "bad_hash" else digest,
+                    "new caption",
+                )
+            copy = message()
+            view.keep_receipts(
+                [copy, types.UserContent(parts=[types.Part(text="more")])]
+            )
+            self.assertEqual(bool(view.reviewed), variant == "renumber")
+            self.assertEqual(
+                "new caption" in copy.parts[-1].text, variant == "renumber"
+            )
+            self.assertNotIn("caption 0", copy.parts[-1].text)
+        view.reviewed.clear()
+        self.assertFalse(view.review_caption(markers[0], clips[0], "other"))
+        self.assertFalse(view.reviewed)
 
     def test_grid_is_only_on_wire_even_with_parallel_and_nested_images(self):
         view = self.view
