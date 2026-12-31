@@ -3,6 +3,7 @@
 import asyncio
 import hashlib
 import secrets
+import sqlite3
 
 from astrbot.api import AstrBotConfig, logger
 from astrbot.api.event import AstrMessageEvent, filter
@@ -13,7 +14,10 @@ from astrbot.core.agent.message import TextPart
 from .archive import Archive, MediaError
 from .attachments import attachment
 from .bridge import Bridge, Turn
+from .livingmemory import MemoryWriter
 from .notes import OFFER, ToolNotes
+from .photo_archive import PhotoArchive
+from .photo_memory import photo_context, remember
 from .playback import Playback
 
 NAME = "astrbot_plugin_native_media"
@@ -30,9 +34,37 @@ class NativeMedia(Star):
         self.archive = Archive(StarTools.get_data_dir(NAME), self.config)
         self.bridge = Bridge(self.archive)
         self.sweeper = None
+        self.photos = None
+        self.writer = None
+        self.worker = None
 
     async def initialize(self):
         self.sweeper = asyncio.create_task(self.sweep())
+        if (
+            self.config.get("photo_memory")
+            and self.config.get("enabled", True)
+            and self.config.get("history", True)
+        ):
+            try:
+                self.photos = await asyncio.to_thread(
+                    PhotoArchive,
+                    self.archive.root,
+                    self.config.get("photo_limit_mb", 10240),
+                )
+                self.writer = MemoryWriter(self.photos, self.config)
+                self.worker = asyncio.create_task(self.writer.run())
+                logger.info("Native Media: 全局图片记忆已启用")
+            except (
+                sqlite3.Error,
+                OSError,
+                ValueError,
+                TypeError,
+                AttributeError,
+            ) as exc:
+                logger.warning(
+                    "Native Media: 图片记忆写入未启动，请检查目录、容量、本机地址和凭据 (%s)",
+                    type(exc).__name__,
+                )
         logger.info("Native Media ready (per-conversation Gemini input)")
 
     async def sweep(self):
@@ -42,6 +74,9 @@ class NativeMedia(Star):
 
     async def terminate(self):
         self.bridge.close()
+        if self.worker:
+            self.worker.cancel()
+            await asyncio.gather(self.worker, return_exceptions=True)
         if self.sweeper:
             self.sweeper.cancel()
             await asyncio.gather(self.sweeper, return_exceptions=True)
@@ -190,10 +225,10 @@ class NativeMedia(Star):
         end_seconds: float = 0,
         fps: float = 0,
     ):
-        """需要核实细节或取回仅剩摘要的参考图时，重看本会话已归档的图片或音视频片段。每次只回看一项，等看到结果后再调用其他工具。直接加载到当前对话，不发送给用户。
+        """需要核实细节时重看媒体。长期记忆里的 photo_ 编号可查看当时的图片，摘要足够时不必回看。每次一项，等看到结果后再调用其他工具。只供自己查看，不发送给用户。
 
         Args:
-            media_id(string): 当前会话中的 media_ 或 image_ 编号。图片无需时间参数。
+            media_id(string): 图片记忆中的完整 photo_ 编号，或当前会话的 media_、image_ 编号。图片无需时间参数。
             start_seconds(number): 开始秒数，默认从头
             end_seconds(number): 结束秒数，默认最多 180 秒，单次上限 360 秒
             fps(number): 视频采样帧率，细节可提高到 24，最多 1800 帧，0 使用默认值
@@ -204,6 +239,11 @@ class NativeMedia(Star):
         try:
             if not isinstance(media_id, str):
                 return "请使用当前会话给出的媒体编号。"
+            if media_id.startswith("photo_"):
+                if not self.photos:
+                    return "当前未启用长期图片记忆。"
+                clip = await asyncio.to_thread(self.photos.image, media_id)
+                return turn.stage(clip)
             if media_id.startswith("image_"):
                 clip = await asyncio.to_thread(self.archive.image, turn.scope, media_id)
                 return turn.stage(clip)
@@ -225,6 +265,34 @@ class NativeMedia(Star):
 
     @filter.on_agent_done()
     async def done(self, event: AstrMessageEvent, run_context, response):
-        self.bridge.finish(event.get_extra(TURN))
+        token = event.get_extra(TURN)
+        notes = event.get_extra(OFFER)
+        self.bridge.finish(token)
         event.set_extra(OFFER, None)
         event.set_extra(TURN, None)
+        if (
+            self.writer
+            and notes
+            and notes.claimed
+            and notes.enabled
+            and notes.playback
+            and notes.playback.current
+            and notes.playback.turn_token == token
+            and getattr(run_context, "run_end_reason", None) == "completed"
+            and getattr(response, "role", None) == "assistant"
+            and self.allowed(event)
+        ):
+            try:
+                context = photo_context(event, token)
+                if await asyncio.to_thread(
+                    remember, self.photos, notes.playback, context, self.config
+                ):
+                    self.writer.wake.set()
+            except (
+                sqlite3.Error,
+                OSError,
+                ValueError,
+                TypeError,
+                AttributeError,
+            ) as exc:
+                logger.warning("Native Media: 图片归档失败 (%s)", type(exc).__name__)

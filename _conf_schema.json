@@ -17,7 +17,7 @@
   "history": {
     "type": "bool",
     "description": "允许在当前会话按编号重看",
-    "hint": "配合安安酒馆的结构化回复和账本，图片、音频和视频各自从首次载入起保留三轮。调用工具不额外计轮，第四轮起仅回放摘要。原件缓存受归档总容量限制。",
+    "hint": "允许本会话媒体回放和重看。启用全局图片记忆时还可按 photo_ 编号回看长期图片。",
     "default": true
   },
   "save_notes": {
@@ -45,5 +45,50 @@
     "type": "int",
     "description": "本地归档总容量（MiB，200 至 16384）",
     "default": 2048
+  },
+  "photo_memory": {
+    "type": "bool",
+    "description": "启用全局长期图片记忆",
+    "default": false,
+    "hint": "需要重看、记录摘要和酒馆结构化回复。图片快照保存在本机，摘要和同轮发言写入 LivingMemory。所有启用会话均可跨私聊和群聊回看，请确认后开启。"
+  },
+  "photo_api_base": {
+    "type": "string",
+    "description": "LivingMemory 本机 HTTP 地址",
+    "default": "http://127.0.0.1:7801",
+    "hint": "仅接受回环地址和端口。不含路径。"
+  },
+  "photo_api_key": {
+    "type": "string",
+    "description": "LivingMemory 写入密钥",
+    "default": "",
+    "secret": true,
+    "hint": "为 livingmemory:global 创建专用写入密钥。"
+  },
+  "photo_users": {
+    "type": "bool",
+    "description": "保存用户发来的图片和引用图",
+    "default": true
+  },
+  "photo_tools": {
+    "type": "bool",
+    "description": "保存有摘要的工具单图（不含候选拼图和回看）",
+    "default": false
+  },
+  "photo_reactions": {
+    "type": "bool",
+    "description": "附带当时的感受",
+    "default": true
+  },
+  "photo_importance": {
+    "type": "float",
+    "description": "图片记忆重要程度（0 至 1）",
+    "default": 0.4
+  },
+  "photo_limit_mb": {
+    "type": "int",
+    "description": "长期图片容量上限（MiB）",
+    "default": 10240,
+    "hint": "独立于媒体缓存，超限暂停新增，不自动删除旧图片。"
   }
 }

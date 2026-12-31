@@ -9,7 +9,7 @@ from contextvars import ContextVar
 from astrbot.api import logger
 from google.genai import types
 
-from .archive import MediaError, MB
+from .archive import MB, MediaError
 
 CURRENT = ContextVar("native_media_projection", default=None)
 
@@ -120,7 +120,7 @@ class Playback:
             and len(images) >= len(self.images)
         ):
             number = 0
-            for blob, kind in zip(images[-len(self.images) :], self.images):
+            for blob, kind in zip(images[-len(self.images) :], self.images, strict=True):
                 # Keep transient previews on the wire. Filter only after
                 # pairing so a missing part cannot shift the following image.
                 if kind == "search_grid":
@@ -138,7 +138,7 @@ class Playback:
                         digest=hashlib.sha256(blob.data).hexdigest(),
                     ),
                 )
-        if clip and clip.playback_kind:
+        if clip and clip.playback_kind and not clip.key.startswith("photo_"):
             if not any(r.get("label") == clip.label for r in self.current):
                 n = next(
                     (
