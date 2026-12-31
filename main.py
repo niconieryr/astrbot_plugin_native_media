@@ -14,6 +14,7 @@ from astrbot.core.agent.message import TextPart
 from .archive import Archive, MediaError
 from .attachments import attachment
 from .bridge import Bridge, Turn
+from .gallery import Gallery
 from .livingmemory import MemoryWriter
 from .notes import OFFER, ToolNotes
 from .photo_archive import PhotoArchive
@@ -40,8 +41,10 @@ class NativeMedia(Star):
 
     async def initialize(self):
         self.sweeper = asyncio.create_task(self.sweep())
+        self.gallery = Gallery(self)
+        self.gallery.register(NAME)
         if (
-            self.config.get("photo_memory")
+            (self.config.get("photo_memory") or self.config.get("video_memory"))
             and self.config.get("enabled", True)
             and self.config.get("history", True)
         ):
@@ -53,7 +56,11 @@ class NativeMedia(Star):
                 )
                 self.writer = MemoryWriter(self.photos, self.config)
                 self.worker = asyncio.create_task(self.writer.run())
-                logger.info("Native Media: 全局图片记忆已启用")
+                logger.info(
+                    "Native Media: 全局记忆已启用 (图片=%s, 视频=%s)",
+                    bool(self.config.get("photo_memory")),
+                    bool(self.config.get("video_memory")),
+                )
             except (
                 sqlite3.Error,
                 OSError,
@@ -62,7 +69,7 @@ class NativeMedia(Star):
                 AttributeError,
             ) as exc:
                 logger.warning(
-                    "Native Media: 图片记忆写入未启动，请检查目录、容量、本机地址和凭据 (%s)",
+                    "Native Media: 媒体记忆写入未启动，请检查目录、容量、本机地址和凭据 (%s)",
                     type(exc).__name__,
                 )
         logger.info("Native Media ready (per-conversation Gemini input)")
@@ -225,10 +232,10 @@ class NativeMedia(Star):
         end_seconds: float = 0,
         fps: float = 0,
     ):
-        """需要核实细节时重看媒体。长期记忆里的 photo_ 编号可查看当时的图片，摘要足够时不必回看。每次一项，等看到结果后再调用其他工具。只供自己查看，不发送给用户。
+        """需要核实细节时重看媒体。长期记忆里的 photo_ 可回看图片，video_ 可回看当时保存的视频片段，摘要足够时不必回看。每次一项，等看到结果后再调用其他工具。只供自己查看，不发送给用户。
 
         Args:
-            media_id(string): 图片记忆中的完整 photo_ 编号，或当前会话的 media_、image_ 编号。图片无需时间参数。
+            media_id(string): 长期记忆中的完整 photo_、video_ 编号，或当前会话的 media_、image_ 编号。图片无需时间参数，长期视频从已存片段的第 0 秒起算。
             start_seconds(number): 开始秒数，默认从头
             end_seconds(number): 结束秒数，默认最多 180 秒，单次上限 360 秒
             fps(number): 视频采样帧率，细节可提高到 24，最多 1800 帧，0 使用默认值
@@ -240,17 +247,23 @@ class NativeMedia(Star):
             if not isinstance(media_id, str):
                 return "请使用当前会话给出的媒体编号。"
             if media_id.startswith("photo_"):
-                if not self.photos:
+                if not self.photos or not self.config.get("photo_memory"):
                     return "当前未启用长期图片记忆。"
                 clip = await asyncio.to_thread(self.photos.image, media_id)
                 return turn.stage(clip)
             if media_id.startswith("image_"):
                 clip = await asyncio.to_thread(self.archive.image, turn.scope, media_id)
                 return turn.stage(clip)
-            if not media_id.startswith("media_"):
+            memories = None
+            if media_id.startswith("video_"):
+                if not self.photos or not self.config.get("video_memory"):
+                    return "当前未启用长期视频记忆。"
+                memories = self.photos
+            elif not media_id.startswith("media_"):
                 return "请使用当前会话给出的媒体编号。"
             clip = await self.archive.load(
                 turn.scope,
+                memories=memories,
                 key=media_id,
                 start=float(start_seconds),
                 end=float(end_seconds),
@@ -295,4 +308,4 @@ class NativeMedia(Star):
                 TypeError,
                 AttributeError,
             ) as exc:
-                logger.warning("Native Media: 图片归档失败 (%s)", type(exc).__name__)
+                logger.warning("Native Media: 媒体归档失败 (%s)", type(exc).__name__)

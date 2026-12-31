@@ -230,12 +230,23 @@ class Archive:
             return "expired"
 
     async def load(
-        self, scope, *, source=None, key=None, start=0, end=0, fps=0, limit=None
+        self,
+        scope,
+        *,
+        source=None,
+        key=None,
+        start=0,
+        end=0,
+        fps=0,
+        limit=None,
+        memories=None,
     ):
         if self.lock.locked():
             raise MediaError("另一段媒体正在处理中，请稍后再试。")
         async with self.lock:
-            if source is not None:
+            if memories is not None:
+                path = await asyncio.to_thread(memories.video_path, key)
+            elif source is not None:
                 source = Path(source).resolve(strict=True)
                 if not source.is_file() or not 0 < source.stat().st_size <= MAX_SOURCE:
                     raise MediaError("无法读取媒体或超过 200 MiB。")
@@ -244,6 +255,8 @@ class Archive:
                 path = self.lookup(scope, key)
             duration, streams, fmt = await probe(path)
             audio = "video" not in streams or fmt == "mp3"
+            if memories is not None and audio:
+                raise MediaError("长期视频缺少画面。")
             initial = source is not None
             default = self.number("default_fps", 5, 0.5, 24)
             upper = max(default, self.number("max_fps", 24, 0.5, 24))
@@ -286,6 +299,8 @@ class Archive:
                 "音频" if audio else ("有声视频" if "audio" in streams else "无声视频")
             )
             label = f"{key} {kind} 已载入 {start:g}–{end:g} 秒，总长 {duration:g} 秒。"
+            if memories is not None:
+                label = label.replace("总长", "已存片段总长")
             if not full_clip:
                 label += "只看了这个片段，其他时段请用 native_media_review。"
             return Clip(

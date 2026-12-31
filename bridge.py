@@ -227,8 +227,8 @@ class Bridge:
             media.video_metadata = types.VideoMetadata(fps=clip.fps)
         target_parts.append(media)
         instruction = RULE
-        if clip.key.startswith("photo_"):
-            instruction += "这是长期记忆的回看图，仅供核实旧细节，不是新来图，无需编号或重写摘要。"
+        if clip.key.startswith(("photo_", "video_")):
+            instruction += "这是长期记忆的回看，仅供核实旧细节，无需编号或重写摘要。"
             playback = turn.notes.playback if turn.notes else None
             if playback and playback is CURRENT.get():
                 playback.receipts[receipt] = clip, instruction

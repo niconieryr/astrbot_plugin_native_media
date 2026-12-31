@@ -1,9 +1,14 @@
 name: astrbot_plugin_native_media
 display_name: Native Media 原生音视频
-desc: 将 QQ 和插件媒体交给 Gemini，支持历史回放、按需重看和可选的 LivingMemory 长期图片记忆。
-version: "1.5.0"
+desc: 将 QQ 和插件媒体交给 Gemini，支持按需重看、长期图片和视频记忆，以及只读媒体库。
+version: "1.6.0"
 author: niconieryr
 repo: https://github.com/niconieryr/astrbot_plugin_native_media
 astrbot_version: ">=4.30.5,<5"
 support_platforms:
   - aiocqhttp
+views:
+  - name: library
+    title: 媒体库
+    description: 浏览近期缓存与长期记忆，查看图片、播放音视频和检索摘要
+    icon: icon.svg

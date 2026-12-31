@@ -1,0 +1,107 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <title>媒体库 · Native Media</title>
+    <link rel="stylesheet" href="style.css" />
+    <script src="/api/plugin/page/bridge-sdk.js"></script>
+    <script defer src="app.js"></script>
+  </head>
+  <body>
+    <main>
+      <header>
+        <div class="brand">
+          <img src="icon.svg" width="44" height="44" alt="" />
+          <div>
+            <h1>媒体库</h1>
+            <small>NATIVE MEDIA</small>
+          </div>
+        </div>
+        <nav aria-label="存储位置">
+          <button data-scope="saved">
+            <i data-icon="archive"></i>长期记忆<b id="saved">–</b>
+          </button>
+          <button data-scope="recent">
+            <i data-icon="clock"></i>近期缓存<b id="recent">–</b>
+          </button>
+        </nav>
+        <div class="usage">
+          <div><span id="used"></span><span id="percent"></span></div>
+          <meter
+            id="meter"
+            min="0"
+            max="1"
+            value="0"
+            aria-label="存储用量"
+          ></meter>
+        </div>
+      </header>
+      <section class="controls" aria-label="筛选媒体">
+        <div id="kinds">
+          <button data-kind="" aria-pressed="true">全部</button>
+          <button data-kind="image"><i data-icon="image"></i>图片</button>
+          <button data-kind="video"><i data-icon="video"></i>视频</button>
+          <button data-kind="audio"><i data-icon="audio"></i>音频</button>
+        </div>
+        <label
+          ><i data-icon="search"></i
+          ><input
+            type="search"
+            id="q"
+            maxlength="100"
+            placeholder="搜索摘要或媒体编号"
+            aria-label="搜索摘要或媒体编号"
+        /></label>
+        <button class="square" id="refresh" aria-label="刷新" title="刷新">
+          <i data-icon="refresh"></i>
+        </button>
+      </section>
+      <div class="meta">
+        <span id="total" role="status">正在读取媒体…</span
+        ><span id="hint"></span>
+      </div>
+      <section id="grid" aria-label="媒体列表"></section>
+      <div id="empty" hidden>
+        <i data-icon="archive"></i>
+        <h2></h2>
+        <p></p>
+        <button id="reset">清除筛选</button>
+      </div>
+      <footer hidden>
+        <button id="back" aria-label="上一页"><i data-icon="left"></i></button
+        ><span id="page"></span
+        ><button id="more" aria-label="下一页">
+          <i data-icon="right"></i>
+        </button>
+      </footer>
+    </main>
+    <dialog aria-labelledby="heading">
+      <div class="viewer">
+        <div id="stage"><div id="loading" role="status"></div></div>
+        <div class="details">
+          <div class="detail-title">
+            <h2 id="heading"></h2>
+            <button class="square" id="close" aria-label="关闭">
+              <i data-icon="close"></i>
+            </button>
+          </div>
+          <div class="info">
+            <span id="state"></span><span id="size"></span>
+          </div>
+          <p id="caption"></p>
+          <time id="date"></time>
+          <code id="code"></code>
+          <div class="actions">
+            <button id="prev" aria-label="上一项">
+              <i data-icon="left"></i></button
+            ><button id="next" aria-label="下一项">
+              <i data-icon="right"></i></button
+            ><button id="download"><i data-icon="down"></i>下载文件</button>
+          </div>
+          <span id="feedback" role="status"></span>
+        </div>
+      </div>
+    </dialog>
+  </body>
+</html>

@@ -1,4 +1,4 @@
-"""LivingMemory's local HTTP write interface. Never transmit image bytes."""
+"""LivingMemory's local HTTP write interface. Never transmit media bytes."""
 
 import asyncio
 import sqlite3
@@ -32,6 +32,8 @@ class WriteRejected(Exception):
 class MemoryWriter:
     def __init__(self, archive, config):
         self.archive = archive
+        self.photos = bool(config.get("photo_memory"))
+        self.videos = bool(config.get("video_memory"))
         self.url = endpoint(config)
         self.token = config.get("photo_api_key", "").strip()
         if not self.token:
@@ -42,7 +44,7 @@ class MemoryWriter:
     async def send(self, client, ticket, content):
         payload = {
             "content": content,
-            "topics": ["图片记忆"],
+            "topics": ["视频记忆" if content.startswith("video_") else "图片记忆"],
             "importance": self.importance,
             "scope": "livingmemory:global",
             "source": "native_media",
@@ -73,7 +75,9 @@ class MemoryWriter:
             while True:
                 self.wake.clear()
                 try:
-                    job = await asyncio.to_thread(self.archive.next_job)
+                    job = await asyncio.to_thread(
+                        self.archive.next_job, self.photos, self.videos
+                    )
                     if job:
                         ticket, content, attempts = job
                         try:
@@ -94,12 +98,15 @@ class MemoryWriter:
                                 else type(exc).__name__
                             )
                             logger.warning(
-                                "Native Media: 图片记忆写入失败，保留重试 (%s)", reason
+                                "Native Media: 媒体记忆写入失败，保留重试 (%s)", reason
                             )
                             await asyncio.sleep(5)
                         else:
                             await asyncio.to_thread(self.archive.complete, ticket, mid)
-                            logger.info("Native Media: 已保存一条图片记忆")
+                            logger.info(
+                                "Native Media: 已保存一条%s记忆",
+                                "视频" if content.startswith("video_") else "图片",
+                            )
                         continue
                 except (sqlite3.Error, OSError) as exc:
                     logger.warning(

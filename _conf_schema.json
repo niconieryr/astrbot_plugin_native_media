@@ -17,7 +17,7 @@
   "history": {
     "type": "bool",
     "description": "允许在当前会话按编号重看",
-    "hint": "允许本会话媒体回放和重看。启用全局图片记忆时还可按 photo_ 编号回看长期图片。",
+    "hint": "允许本会话媒体回放和重看。启用全局记忆时还可按 photo_ 或 video_ 编号回看。",
     "default": true
   },
   "save_notes": {
@@ -43,7 +43,7 @@
   },
   "cache_mb": {
     "type": "int",
-    "description": "本地归档总容量（MiB，200 至 16384）",
+    "description": "近期缓存容量（MiB，200 至 16384）",
     "default": 2048
   },
   "photo_memory": {
@@ -51,6 +51,12 @@
     "description": "启用全局长期图片记忆",
     "default": false,
     "hint": "需要重看、记录摘要和酒馆结构化回复。图片快照保存在本机，摘要和同轮发言写入 LivingMemory。所有启用会话均可跨私聊和群聊回看，请确认后开启。"
+  },
+  "video_memory": {
+    "type": "bool",
+    "description": "启用全局长期视频记忆",
+    "default": false,
+    "hint": "保存本轮新载入且有摘要的会话和工具视频片段，跨私聊和群聊共享。不含纯音频和回看。与图片共用重看、酒馆摘要、LivingMemory 设置及容量。"
   },
   "photo_api_base": {
     "type": "string",
@@ -82,13 +88,13 @@
   },
   "photo_importance": {
     "type": "float",
-    "description": "图片记忆重要程度（0 至 1）",
+    "description": "图片和视频记忆重要程度（0 至 1）",
     "default": 0.4
   },
   "photo_limit_mb": {
     "type": "int",
-    "description": "长期图片容量上限（MiB）",
+    "description": "长期图片与视频合计容量上限（MiB）",
     "default": 10240,
-    "hint": "独立于媒体缓存，超限暂停新增，不自动删除旧图片。"
+    "hint": "独立于近期缓存，超限暂停新增，不自动删除旧文件。"
   }
 }

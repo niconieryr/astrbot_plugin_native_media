@@ -120,7 +120,9 @@ class Playback:
             and len(images) >= len(self.images)
         ):
             number = 0
-            for blob, kind in zip(images[-len(self.images) :], self.images, strict=True):
+            for blob, kind in zip(
+                images[-len(self.images) :], self.images, strict=True
+            ):
                 # Keep transient previews on the wire. Filter only after
                 # pairing so a missing part cannot shift the following image.
                 if kind == "search_grid":
@@ -138,7 +140,11 @@ class Playback:
                         digest=hashlib.sha256(blob.data).hexdigest(),
                     ),
                 )
-        if clip and clip.playback_kind and not clip.key.startswith("photo_"):
+        if (
+            clip
+            and clip.playback_kind
+            and not clip.key.startswith(("photo_", "video_"))
+        ):
             if not any(r.get("label") == clip.label for r in self.current):
                 n = next(
                     (
@@ -160,7 +166,7 @@ class Playback:
                             kind=clip.playback_kind,
                             mime=clip.mime,
                             digest=hashlib.sha256(clip.data).hexdigest()
-                            if clip.mime.startswith("image/")
+                            if clip.mime.startswith(("image/", "video/"))
                             else "",
                         ),
                     )
