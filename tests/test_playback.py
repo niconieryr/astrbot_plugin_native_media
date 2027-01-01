@@ -15,6 +15,58 @@ class PlaybackTests(unittest.TestCase):
         self.archive = Archive(tmp.name, {})
         self.view = Playback(self.archive, "room", "turn")
 
+    def test_media_note_negotiation_and_replay(self):
+        view = self.view
+        notes = ToolNotes(self.archive, "room", True, playback=view)
+        self.assertFalse(notes.enable_media_notes())
+        notes.claimed = True
+        self.assertTrue(notes.enable_media_notes())
+        view.reset(["input", "search_grid", "quote"])
+        view.total = 3
+        item = types.UserContent(
+            parts=[
+                types.Part.from_bytes(data=data, mime_type="image/png")
+                for data in (b"one", b"sheet", b"two")
+            ]
+        )
+        view.project([item], None)
+        prompt = item.parts[-1].text
+        self.assertIn("新图片共2张", prompt)
+        self.assertIn("media_notes", prompt)
+        self.assertIn("recognition", prompt)
+        self.assertNotIn("tool_summary", prompt)
+        row = {**view.current[0], "summary": "辨认：青鸟。所见所闻：蓝色羽毛"}
+        self.assertIn("青鸟", view.placeholder(row, 4)["text"])
+        self.assertIn("【图像1】", view.placeholder(row, 4, True)["text"])
+        ref = view.placeholder({**row, "in_media_notes": True}, 4)["text"]
+        self.assertIn("media_notes", ref)
+        self.assertNotIn("青鸟", ref)
+
+    def test_structured_clip_index_is_success_only_and_falls_back_per_slot(self):
+        from unittest.mock import Mock
+
+        archive = Mock()
+        for success in (False, True):
+            notes = ToolNotes(archive, "room", True, claimed=True)
+            notes.enable_media_notes()
+            for key in ("one", "two"):
+                text = notes.attach(
+                    Clip(key, b"data", "video/mp4", key + " 片段"), "input"
+                )
+                self.assertIn("media_notes", text)
+                self.assertNotIn("tool_summary", text)
+            notes.rows[0].update(
+                observation="辨认：山湖。所见所闻：日出", reaction="喜欢"
+            )
+            notes.finish("【媒体1】过时【/媒体1】【媒体2】小雨【/媒体2】", success)
+            if not success:
+                archive.note.assert_not_called()
+                continue
+            self.assertEqual(
+                [c.args[2] for c in archive.note.call_args_list],
+                ["辨认：山湖。所见所闻：日出", "小雨"],
+            )
+
     def test_images_age_once_per_projection_and_survive_cleanup(self):
         view = self.view
         for _ in range(2):

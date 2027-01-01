@@ -1,7 +1,7 @@
 name: astrbot_plugin_native_media
 display_name: Native Media 原生音视频
 desc: 将 QQ 和插件媒体交给 Gemini，支持按需重看、长期图片和视频记忆，以及只读媒体库。
-version: "1.6.0"
+version: "1.7.0"
 author: niconieryr
 repo: https://github.com/niconieryr/astrbot_plugin_native_media
 astrbot_version: ">=4.30.5,<5"

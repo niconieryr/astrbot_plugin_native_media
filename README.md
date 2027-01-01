@@ -25,11 +25,13 @@
 
 ## 长期图片和视频记忆
 
+1.7.0 配合安安酒馆 1.50.0 时，模型在最后一次 `say` 中用 `media_notes` 逐项记录附件。辨认出的角色、作品等具体名称和画面描述一起进入媒体库及已开启的长期记忆。感受单独处理。模型未认出或漏写的名称不会自动补猜。旧版插件组合和旧记录仍可使用 `tool_summary` 的编号标签，升级不重写已有记忆。
+
 例如发来猫咪照片时说「这是汤圆」，随后又发了它跳上窗台的视频。以后聊到汤圆，LivingMemory 可以召回带有 `photo_` 或 `video_` 编号的文字记忆。需要确认细节时，模型用 `native_media_review` 回看图片或视频。回看只供本轮推理使用，不发给聊天对象，也不重复归档。
 
 **默认关闭。开启后跨私聊和群聊共享。** 同一实例中允许使用本功能的会话都可凭编号回看。发言人昵称、同轮文字（最多 180 字）、画面摘要和可选感受也会进入全局文字记忆及其向量服务。请先确认适合共享这些内容。
 
-1. 使用安安酒馆的结构化回复，开启 Native Media 的 `history` 和 `save_notes`。已验证组合为酒馆 1.49.0 和 [LivingMemory](https://github.com/lxfight-s-Astrbot-Plugins/astrbot_plugin_livingmemory) 2.18.1。LivingMemory 使用全局记忆模式。
+1. 使用安安酒馆的结构化回复，开启 Native Media 的 `history` 和 `save_notes`。已验证组合为酒馆 1.50.0 和 [LivingMemory](https://github.com/lxfight-s-Astrbot-Plugins/astrbot_plugin_livingmemory) 2.18.1。LivingMemory 使用全局记忆模式。
 2. 在 LivingMemory 启用本机外部 API 并重载。为 `livingmemory:global` 创建专用写入密钥（该权限同时包含读取）。在 Native Media 配置中填写 `photo_api_base`（默认 `http://127.0.0.1:7801`，仅限回环地址）及 `photo_api_key`。图片和视频共用这组设置。勿公开配置文件。
 3. 按需开启图片记忆 `photo_memory`（1.5.0 起）或视频记忆 `video_memory`（1.6.0 起）。图片默认记录来图和引用图（`photo_users`），工具单图需另开 `photo_tools`。视频包括会话中加载的视频和工具提供的视频，不含纯音频。两者默认附带可用的当时感受（`photo_reactions`），重要程度为 0.4（`photo_importance`）。
 

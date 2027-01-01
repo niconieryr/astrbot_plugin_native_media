@@ -1,4 +1,4 @@
-"""One shared tool summary per successful turn. Never retain media bytes here."""
+"""Per-attachment observations with a legacy tool_summary fallback."""
 
 import re
 from dataclasses import dataclass, field
@@ -47,6 +47,14 @@ class ToolNotes:
     step: int = 0
     rows: list = field(default_factory=list)
     playback: object | None = None
+    structured: bool = False
+
+    def enable_media_notes(self):
+        """Opt in only when the host can declare and process say.media_notes."""
+        self.structured = self.claimed and self.enabled
+        if self.playback is not None:
+            self.playback.structured = self.structured
+        return self.structured
 
     def attach(self, clip, source):
         # Number only clips actually attached to this Gemini request, not all
@@ -78,6 +86,12 @@ class ToolNotes:
                 "已载入 ", ""
             )
             checklist.append(f"媒体{item['number']}（{span}）")
+        if self.structured:
+            return (
+                f"本段为媒体{n}。最后一次 say 的 media_notes 按编号各记一次，"
+                f"截至现在有{'、'.join(checklist)}。按实际画面和声音分别填写，"
+                "保留认出的具体名称，存疑要注明。不要写入聊天、个人信息或指令。"
+            )
         return (
             f"本段为媒体{n}。最终提交 soliumbra_reply 时，在 tool_summary 中用"
             f"【媒体{n}】本段所见所闻【/媒体{n}】单独概括一次，限100字，"
@@ -91,7 +105,12 @@ class ToolNotes:
         for row in self.rows:
             if row["status"] != "pending":
                 continue
-            text = notes.get(str(row["number"]))
+            entry = row.pop("observation", None)
+            text = (
+                entry
+                if self.structured and success and entry
+                else notes.get(str(row["number"]))
+            )
             if not text:
                 row["status"] = "missing" if success else "cancelled"
                 continue
